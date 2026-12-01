@@ -8,6 +8,7 @@
 		{
 			"binding": "DB",
 			"database_name": "a1mini-picks",
+			"database_id": "a9bb7718-a20f-4fdd-bc48-d8f0e07378e9",
 		},
 	],
 	"kv_namespaces": [
