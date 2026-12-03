@@ -1,0 +1,252 @@
+---
+import { getEmDashCollection } from "emdash";
+import Base from "../layouts/Base.astro";
+
+// Gallery of every model introduced in 「今日の5選」.
+// Built at request time from the posts' Portable Text, so new issues
+// appear here automatically: each rank section contributes one tile
+// (image + caption link data), and the tile links back to its article.
+
+interface ModelTile {
+	rank: number;
+	title: string;
+	score: number | null;
+	image: string | null;
+	author: string | null;
+	postSlug: string;
+	postTitle: string;
+	vol: number;
+}
+
+const MODEL_HOSTS =
+	/(makerworld\.com|printables\.com|thingiverse\.com|cults3d\.com|myminifactory\.com|thangs\.com|makeronline)/;
+
+function blockText(block: any): string {
+	if (!Array.isArray(block?.children)) return "";
+	return block.children.map((s: any) => s?.text ?? "").join("");
+}
+
+function firstLink(block: any): string | null {
+	const defs = Array.isArray(block?.markDefs) ? block.markDefs : [];
+	const link = defs.find((d: any) => d?._type === "link" && d?.href);
+	return link ? String(link.href) : null;
+}
+
+function extractModels(post: any): ModelTile[] {
+	const slug = String(post.id ?? "");
+	const m = slug.match(/daily-picks-vol(\d+)/);
+	if (!m) return [];
+	const vol = parseInt(m[1], 10);
+	const content: any[] = Array.isArray(post.data?.content)
+		? post.data.content
+		: [];
+	const tiles: ModelTile[] = [];
+	let current: ModelTile | null = null;
+
+	for (const block of content) {
+		if (block?._type === "block" && block?.style === "h2") {
+			const text = blockText(block).trim();
+			const head = text.match(/^(\d+)位：(.+)$/);
+			if (head) {
+				let rest = head[2].trim();
+				let score: number | null = null;
+				const sm = rest.match(/(\d+)点\s*$/);
+				if (sm) {
+					score = parseInt(sm[1], 10);
+					rest = rest
+						.slice(0, rest.length - sm[0].length)
+						.replace(/[―—–\-・\s]+$/, "")
+						.trim();
+				}
+				current = {
+					rank: parseInt(head[1], 10),
+					title: rest,
+					score,
+					image: null,
+					author: null,
+					postSlug: slug,
+					postTitle: String(post.data?.title ?? ""),
+					vol,
+				};
+				tiles.push(current);
+				continue;
+			}
+		}
+		if (!current) continue;
+		if (block?._type === "image" && !current.image) {
+			const url = block?.asset?.url;
+			if (url) current.image = String(url);
+			continue;
+		}
+		if (block?._type === "block") {
+			const text = blockText(block);
+			if (text.startsWith("画像：")) {
+				const am = text.match(/（(.+?)\s*\//);
+				if (am && !current.author) current.author = am[1].trim();
+			}
+		}
+	}
+	return tiles;
+}
+
+// Fetch the newest issues (each issue = one post). Cap the fetch so the
+// page stays light; older issues fall off the gallery after ~40 issues.
+const { entries: posts, cacheHint } = await getEmDashCollection("posts", {
+	orderBy: { published_at: "desc" },
+	limit: 40,
+});
+if (Astro.cache?.enabled) Astro.cache.set(cacheHint);
+
+interface IssueGroup {
+	vol: number;
+	postSlug: string;
+	postTitle: string;
+	tiles: ModelTile[];
+}
+
+const groups: IssueGroup[] = [];
+for (const post of posts as any[]) {
+	const tiles = extractModels(post);
+	if (tiles.length === 0) continue;
+	tiles.sort((a, b) => a.rank - b.rank);
+	groups.push({
+		vol: tiles[0].vol,
+		postSlug: String(post.id),
+		postTitle: String(post.data?.title ?? ""),
+		tiles,
+	});
+}
+groups.sort((a, b) => b.vol - a.vol);
+const totalModels = groups.reduce((n, g) => n + g.tiles.length, 0);
+---
+
+<Base
+	title="モデル一覧"
+	description="「今日の5選」で紹介した3Dプリントモデルの画像一覧。各タイルから紹介記事へ移動できます。"
+>
+	<header class="band intro">
+		<div class="frame">
+			<p class="eyebrow">Gallery</p>
+			<h1 class="intro__title">モデル一覧</h1>
+			<p class="intro__lead">
+				「今日の5選」で紹介したモデルを画像で一覧できます（現在 {totalModels}
+				件）。タイルを選ぶと、そのモデルを紹介した記事へ移動します。
+			</p>
+		</div>
+	</header>
+
+	{
+		groups.map((group) => (
+			<section class="band section model-band">
+				<div class="frame">
+					<h2 class="model-band__title">
+						<a href={`/posts/${group.postSlug}`}>{group.postTitle}</a>
+					</h2>
+					<div class="tile-grid">
+						{group.tiles.map((tile) => (
+							<a class="tile" href={`/posts/${tile.postSlug}`}>
+								{tile.image ? (
+									<span class="tile__media">
+										<img
+											src={tile.image}
+											alt={tile.title}
+											loading="lazy"
+											decoding="async"
+										/>
+									</span>
+								) : (
+									<span class="tile__media tile__media--empty">
+										<span class="tile__media-label">{tile.title}</span>
+									</span>
+								)}
+								<span class="tile__body">
+									<span class="tile__title">{tile.title}</span>
+									<span class="tile__meta">
+										{tile.rank}位
+										{tile.score != null && <> ・ {tile.score}点</>}
+										{tile.author && <> ・ {tile.author}</>}
+									</span>
+								</span>
+							</a>
+						))}
+					</div>
+				</div>
+			</section>
+		))
+	}
+</Base>
+
+<style>
+	.model-band__title {
+		font-size: 1.25rem;
+		margin-bottom: 1rem;
+	}
+	.model-band__title a {
+		color: inherit;
+		text-decoration: none;
+	}
+	.model-band__title a:hover {
+		text-decoration: underline;
+	}
+	.tile-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+		gap: 1rem;
+	}
+	.tile {
+		display: flex;
+		flex-direction: column;
+		background: var(--color-surface);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		overflow: hidden;
+		text-decoration: none;
+		color: inherit;
+		box-shadow: var(--shadow-card);
+		transition:
+			transform 0.15s ease,
+			box-shadow 0.15s ease;
+	}
+	.tile:hover {
+		transform: translateY(-2px);
+		box-shadow: var(--shadow-card-hover);
+	}
+	.tile__media {
+		display: block;
+		aspect-ratio: 4 / 3;
+		overflow: hidden;
+		background: var(--color-fill);
+	}
+	.tile__media img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+	.tile__media--empty {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1rem;
+	}
+	.tile__media-label {
+		color: var(--color-muted);
+		font-size: 0.9rem;
+		text-align: center;
+	}
+	.tile__body {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		padding: 0.75rem 0.9rem 0.9rem;
+	}
+	.tile__title {
+		font-weight: 600;
+		line-height: 1.35;
+		font-size: 0.95rem;
+	}
+	.tile__meta {
+		color: var(--color-muted);
+		font-size: 0.8rem;
+	}
+</style>
